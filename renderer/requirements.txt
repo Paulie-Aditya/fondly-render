@@ -1,0 +1,6 @@
+numpy
+scipy
+soundfile
+pillow
+requests
+kokoro-onnx==0.6.1
