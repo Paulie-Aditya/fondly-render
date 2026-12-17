@@ -1,0 +1,48 @@
+name: media
+# Daily: AI sample films for ad footage, then new ad creatives from the agents' hooks, committed back to the private
+# repo (marketing/state.json, samples.json). Started by the site's Worker at ~07:30 IST. Logs stay minimal (public repo).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: media
+  cancel-in-progress: false
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+      AD_DOMAIN: ${{ vars.AD_DOMAIN }}
+      RENDER_SECRET: ${{ secrets.RENDER_SECRET }}
+      HF_CREDENTIALS: ${{ secrets.HF_CREDENTIALS }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      PUBLIC_LOGS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Paulie-Aditya/fondly
+          token: ${{ secrets.FONDLY_REPO_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: renderer/requirements.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core libfribidi0 > /dev/null
+      - run: pip install -q -r renderer/requirements.txt
+      - name: Sample films
+        working-directory: marketing
+        run: python make_samples.py --max 2 > ../samples.log 2>&1 || { tail -3 ../samples.log; exit 1; }
+      - name: Ad creatives
+        working-directory: marketing
+        run: python creatives.py --max 30 > ../creatives.log 2>&1 || { tail -3 ../creatives.log; exit 1; }
+      - name: Save to the private repo
+        if: always()
+        run: |
+          git config user.name "fondly-media"
+          git config user.email "fondly-media@users.noreply.github.com"
+          git add marketing/state.json marketing/samples.json marketing/hooks.json
+          git diff --cached --quiet && { echo "no changes"; exit 0; }
+          git commit -qm "media: new samples/creatives"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && { echo "saved"; exit 0; }; sleep 5; done; exit 1
