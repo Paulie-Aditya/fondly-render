@@ -7,6 +7,7 @@ Env: SITE_URL, RENDER_SECRET (site mode); HF_CREDENTIALS="key_id:key_secret" (op
 without it, photos stay unpainted and nothing is animated, which is useful for testing).
 """
 import argparse
+import base64
 import concurrent.futures as cf
 import json
 import math
@@ -384,6 +385,73 @@ def eleven(text, kind, prev_text=None, next_text=None):
     return None
 
 
+def _pcm(b64):
+    a = np.frombuffer(base64.b64decode(b64), dtype="<i2").astype(np.float32) / 32768.0
+    if SR != 24000:
+        x = np.linspace(0, len(a), int(len(a) * SR / 24000), endpoint=False)
+        a = np.interp(x, np.arange(len(a)), a).astype(np.float32)
+    return a
+
+
+def _trim(a, lead=200, tail=1200):
+    nz = np.where(np.abs(a) > 0.01)[0]
+    return a[max(0, nz[0] - lead): nz[-1] + tail] if len(nz) else a
+
+
+def eleven_story(lines, kind, mood):
+    """The whole narration as ONE continuous take, cut back into lines by ElevenLabs' character timings.
+    One take keeps a storyteller's natural rhythm and intonation across lines (per-line clips sound robotic).
+    Returns one float32 array per line, or None so the caller can fall back to per-line TTS."""
+    key = os.environ.get("ELEVENLABS_API_KEY")
+    if not key or not lines:
+        return None
+    model = os.environ.get("ELEVEN_STORY_MODEL", "eleven_v3")
+    tag = {"memorial": "[gently] ", "warm": "[warmly] "}.get(mood, "") if model == "eleven_v3" else ""
+    text, spans = tag, []
+    for i, t in enumerate(lines):
+        if i:
+            text += " "
+        spans.append((len(text), len(text) + len(t)))
+        text += t
+    settings = {"stability": 0.5, "similarity_boost": 0.8} if model == "eleven_v3" else {
+        "stability": 0.35, "similarity_boost": 0.8, "style": 0.45, "use_speaker_boost": True, "speed": 0.94}
+    for attempt in range(3):
+        try:
+            r = requests.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE[kind]}/with-timestamps",
+                params={"output_format": "pcm_24000"},
+                headers={"xi-api-key": key, "content-type": "application/json"},
+                json={"text": text, "model_id": model, "voice_settings": settings},
+                timeout=180,
+            )
+            if r.status_code == 429:
+                time.sleep(5 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            j = r.json()
+            a = _pcm(j["audio_base64"])
+            al = j.get("alignment") or {}
+            st, en = al.get("character_start_times_seconds") or [], al.get("character_end_times_seconds") or []
+            if len(st) != len(text):
+                log("elevenlabs story: alignment mismatch", len(st), len(text))
+                return None
+            # cut halfway through the pause between lines, so no breath or word end is clipped
+            bounds = [0.0]
+            for (s0, e0), (s1, _) in zip(spans, spans[1:]):
+                bounds.append((en[e0 - 1] + st[s1]) / 2)
+            bounds.append(len(a) / SR)
+            out = [_trim(a[int(b0 * SR): int(b1 * SR)]) for b0, b1 in zip(bounds, bounds[1:])]
+            if any(len(o) < SR * 0.6 for o in out):
+                log("elevenlabs story: a line came out too short")
+                return None
+            log(f"narration: one take, {model}, {len(a) / SR:.1f}s")
+            return out
+        except Exception as e:
+            log("elevenlabs story failed:", e)
+            time.sleep(2)
+    return None
+
+
 def tts(text, voice, speed, klang="en-us"):
     global _kokoro
     if _kokoro is None:
@@ -474,8 +542,8 @@ def render(order, photos_local: list[Path], work: Path, script_fn, painted_urls_
     # 4) Voice.
     voice, klang = KOKORO.get(lang, (None, None))
     speed = 0.9 if kind == "pet" else 0.97
-    voices = []
-    for i, t in enumerate(lines):
+    voices = eleven_story(lines, kind, "memorial" if d.get("passed") else "warm") or []
+    for i, t in enumerate(lines if not voices else []):
         a = eleven(t, kind, lines[i - 1] if i else None, lines[i + 1] if i + 1 < len(lines) else None)
         if a is None:
             if not voice:
