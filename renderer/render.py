@@ -452,6 +452,20 @@ def eleven_story(lines, kind, mood):
     return None
 
 
+def thumb_b64(path, size=448):
+    """Small JPEG as base64, so the script writer can see what is in each photo."""
+    try:
+        im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+        im.thumbnail((size, size))
+        import io
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=80)
+        return base64.b64encode(b.getvalue()).decode()
+    except Exception as e:
+        log("thumb failed:", e)
+        return None
+
+
 def tts(text, voice, speed, klang="en-us"):
     global _kokoro
     if _kokoro is None:
@@ -511,7 +525,7 @@ def render(order, photos_local: list[Path], work: Path, script_fn, painted_urls_
     log("painted", n)
 
     # 2) Narration script.
-    s = script_fn(n)
+    s = script_fn(n, [thumb_b64(p) for p in photos_local[:n]])
     title, lines = s["title"], s["lines"]
     log("script:", title, lines)
 
@@ -645,7 +659,7 @@ def run_order(order_id, exit_on_fail=True):
         photos = [download(u, work / f"photo{i}.jpg") for i, u in enumerate(data["photos"])]
         film, _ = render(
             order, photos, work,
-            script_fn=lambda n: site.post("/script", {"scenes": n}),
+            script_fn=lambda n, thumbs: site.post("/script", {"scenes": n, "thumbs": thumbs}),
             painted_urls_fn=lambda: data["photos"],
             spec=data.get("spec"),
         )
@@ -673,7 +687,7 @@ def run_local(folder, name, kind="pet", lang="en"):
     work.mkdir()
     order = {"id": "local", "kind": kind, "name": name, "details": json.dumps({"from": "the family", "passed": False})}
 
-    def script(n):
+    def script(n, thumbs=None):
         base = [
             f"This is {name}. And this is the story of how one small life filled a whole home.",
             f"Every morning started the same way: {name}, wide awake, waiting for you.",
