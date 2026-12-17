@@ -138,7 +138,10 @@ def hf_run(endpoint, body, timeout=900):
     t0 = time.time()
     while time.time() - t0 < timeout:
         time.sleep(5)
-        s = requests.get(f"{HF}/requests/{rid}/status", headers=hf_headers(), timeout=30)
+        try:
+            s = requests.get(f"{HF}/requests/{rid}/status", headers=hf_headers(), timeout=30)
+        except requests.RequestException:
+            continue  # a dropped connection while polling is not a failed job
         if s.status_code >= 500:
             continue
         s.raise_for_status()

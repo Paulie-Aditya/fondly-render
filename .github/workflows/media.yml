@@ -32,6 +32,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core libfribidi0 > /dev/null
       - run: pip install -q -r renderer/requirements.txt
       - name: Sample films
+        continue-on-error: true  # samples are optional; never block the ad creatives
         working-directory: marketing
         run: python make_samples.py --max 2 > ../samples.log 2>&1 || { tail -3 ../samples.log; exit 1; }
       - name: Ad creatives
