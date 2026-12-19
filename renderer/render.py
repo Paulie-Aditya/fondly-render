@@ -39,19 +39,19 @@ MAX_ANIMATED = int(os.environ.get("MAX_ANIMATED", "2"))  # the site's spec overr
 # Title/end card text per language. Narration language comes from the site's script.
 CARD = {
     "en": {"film_for": "a film for {name}", "starring": "starring {name}", "forever": "Forever loved.", "favorite": "Our favorite.",
-           "with_love": "with love, {who}", "next_year": "Here's to 2027."},
+           "with_love": "with love, {who}", "next_year": "Here's to 2027.", "to_us": "Here's to us.", "since": "since {since}"},
     "de": {"film_for": "ein Film für {name}", "starring": "mit {name}", "forever": "Für immer geliebt.", "favorite": "Unser Liebling.",
-           "with_love": "in Liebe, {who}", "next_year": "Auf 2027."},
+           "with_love": "in Liebe, {who}", "next_year": "Auf 2027.", "to_us": "Auf uns.", "since": "seit {since}"},
     "fr": {"film_for": "un film pour {name}", "starring": "avec {name}", "forever": "Aimé pour toujours.", "favorite": "Notre préféré.",
-           "with_love": "avec amour, {who}", "next_year": "À 2027."},
+           "with_love": "avec amour, {who}", "next_year": "À 2027.", "to_us": "À nous.", "since": "depuis {since}"},
     "es": {"film_for": "una película para {name}", "starring": "protagonizada por {name}", "forever": "Siempre en nuestro corazón.",
-           "favorite": "Nuestro favorito.", "with_love": "con cariño, {who}", "next_year": "Por 2027."},
+           "favorite": "Nuestro favorito.", "with_love": "con cariño, {who}", "next_year": "Por 2027.", "to_us": "Por nosotros.", "since": "desde {since}"},
     "it": {"film_for": "un film per {name}", "starring": "con {name}", "forever": "Amato per sempre.", "favorite": "Il nostro preferito.",
-           "with_love": "con amore, {who}", "next_year": "Al 2027."},
+           "with_love": "con amore, {who}", "next_year": "Al 2027.", "to_us": "A noi.", "since": "dal {since}"},
     "nl": {"film_for": "een film voor {name}", "starring": "met {name}", "forever": "Voor altijd geliefd.", "favorite": "Onze favoriet.",
-           "with_love": "met liefde, {who}", "next_year": "Op 2027."},
+           "with_love": "met liefde, {who}", "next_year": "Op 2027.", "to_us": "Op ons.", "since": "sinds {since}"},
     "hi": {"film_for": "{name} के लिए एक फ़िल्म", "starring": "{name} के साथ", "forever": "हमेशा दिल में।", "favorite": "हमारा सबसे प्यारा।",
-           "with_love": "ढेर सारे प्यार के साथ, {who}", "next_year": "2027 के नाम।"},
+           "with_love": "ढेर सारे प्यार के साथ, {who}", "next_year": "2027 के नाम।", "to_us": "हमारे नाम।", "since": "{since} से"},
 }
 # Kokoro fallback voices for languages it supports (German and Dutch need ElevenLabs).
 KOKORO = {"en": ("af_heart", "en-us"), "es": ("ef_dora", "es"), "fr": ("ff_siwis", "fr-fr"), "it": ("if_sara", "it"),
@@ -74,6 +74,8 @@ MOTION_PROMPT = {
     "pet": "Gentle, natural motion: the animal breathes, blinks and softly moves its head, fur stirs slightly, "
     "warm light flickers, slow cinematic push-in. Keep the painted storybook style and the animal exactly as it is.",
     "year": "Gentle, natural motion: people breathe, smile and move subtly, hair and fabric stir, light shimmers, "
+    "slow cinematic push-in. Keep the painted storybook style and every face exactly as it is.",
+    "us": "Gentle, natural motion: people breathe, smile and move subtly, hair and fabric stir, light shimmers, "
     "slow cinematic push-in. Keep the painted storybook style and every face exactly as it is.",
 }
 
@@ -344,6 +346,7 @@ ELEVEN_VOICE = {
     # premade ElevenLabs voices; override with ELEVEN_VOICE_PET / ELEVEN_VOICE_YEAR
     "pet": os.environ.get("ELEVEN_VOICE_PET", "JBFqnCBsd6RMkjVDRZzb"),  # George: warm storyteller
     "year": os.environ.get("ELEVEN_VOICE_YEAR", "XrExE9yKIg1WjnnlVkGX"),  # Matilda: warm, friendly
+    "us": os.environ.get("ELEVEN_VOICE_US", "XrExE9yKIg1WjnnlVkGX"),  # Matilda: warm, friendly
 }
 
 
@@ -574,6 +577,11 @@ def render(order, photos_local: list[Path], work: Path, script_fn, painted_urls_
     if kind == "pet":
         sub = d.get("years") if d.get("passed") and d.get("years") else C["film_for" if d.get("passed") else "starring"].format(name=order["name"])
         end_title = C["forever"] if d.get("passed") else C["favorite"]
+        end_sub = C["with_love"].format(who=d["from"]) if d.get("from") else ""
+    elif kind == "us":
+        since = str(d.get("since") or "").strip()[:24]
+        sub = C["since"].format(since=since) if since else ""
+        end_title = C["to_us"]
         end_sub = C["with_love"].format(who=d["from"]) if d.get("from") else ""
     else:
         sub = "2026"
