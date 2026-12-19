@@ -342,6 +342,12 @@ def scene(inputs, vf, dur, out: Path, caption):
 def captions_for(text, work: Path, i):
     """Long two-sentence lines become two subtitles, so the screen never fills with text."""
     parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text.strip()) if p.strip()]
+    if len(text) >= 90 and len(parts) < 2:
+        # one long sentence: break at the comma or dash nearest the middle
+        cuts = [m.end() for m in re.finditer(r"[,;:—–]\s*", text) if 0.3 < m.end() / len(text) < 0.7]
+        if cuts:
+            c = min(cuts, key=lambda x: abs(x - len(text) / 2))
+            parts = [text[:c].strip(), text[c:].strip()]
     if len(text) < 90 or len(parts) < 2:
         parts = [text]
     elif len(parts) > 2:
