@@ -12,6 +12,7 @@ import concurrent.futures as cf
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ W, H, FPS = 1080, 1920, 30
 XF = 0.7  # crossfade seconds
 SR = music.SR
 HF = "https://api.higgsfield.ai"
-MAX_ANIMATED = int(os.environ.get("MAX_ANIMATED", "2"))  # the site's spec overrides this per order
+MAX_ANIMATED = int(os.environ.get("MAX_ANIMATED", "4"))  # the site's spec overrides this per order
 
 # Title/end card text per language. Narration language comes from the site's script.
 CARD = {
@@ -300,25 +301,56 @@ def still_scene(img: Path, dur, i, out: Path, caption: Path | None):
     scene(["-loop", "1", "-i", img], vf, dur, out, caption)
 
 
-def clip_scene(clip: Path, dur, out: Path, caption: Path | None):
+def clip_scene(clip: Path, dur, out: Path, caption):
     cd = probe_duration(clip)
+    base = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+    if dur > cd * 1.4 + 0.4:
+        # long scene (few photos, two-sentence lines): play forward then gently back instead of freezing on the last frame
+        cd *= 2
+        base += ",split[fw][bw];[bw]reverse[rv];[fw][rv]concat=n=2:v=1:a=0"
     slow = min(max(dur / cd, 1.0), 1.4)
     vf = (
-        f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setpts={slow:.4f}*(PTS-STARTPTS),fps={FPS},"
+        f"{base},setpts={slow:.4f}*(PTS-STARTPTS),fps={FPS},"
         f"tpad=stop_mode=clone:stop_duration={max(0, dur - cd * slow) + 0.1:.3f},trim=duration={dur},setpts=PTS-STARTPTS"
     )
     scene(["-i", clip], vf, dur, out, caption)
 
 
-def scene(inputs, vf, dur, out: Path, caption: Path | None):
-    if caption:
-        fc = (
-            f"[0:v]{vf}[base];[1:v]format=rgba,fade=in:st=0.5:d=0.6:alpha=1,fade=out:st={dur - 0.9:.2f}:d=0.6:alpha=1[cap];"
-            f"[base][cap]overlay=0:0:shortest=1,format=yuv420p[v]"
-        )
-        ff(*inputs, "-loop", "1", "-t", dur, "-i", caption, "-filter_complex", fc, "-map", "[v]", "-t", dur, *ENC, out)
-    else:
+def scene(inputs, vf, dur, out: Path, caption):
+    """caption: one PNG for the whole scene, or a list of (PNG, chars) shown one after another, timed by length."""
+    caps = caption if isinstance(caption, list) else ([(caption, 1)] if caption else [])
+    if not caps:
         ff(*inputs, "-vf", vf + ",format=yuv420p", "-t", dur, *ENC, out)
+        return
+    weights = [max(1, n) for _, n in caps]
+    tot, t0, spans = sum(weights), 0.3, []
+    for w in weights:
+        span = (dur - 0.6) * w / tot
+        spans.append((t0, t0 + span))
+        t0 += span
+    fc, prev, args = f"[0:v]{vf}[b0];", "b0", []
+    for k, ((c, _), (a, b)) in enumerate(zip(caps, spans)):
+        fin = a + 0.2 if k else 0.5
+        fc += (f"[{k + 1}:v]format=rgba,fade=in:st={fin:.2f}:d=0.5:alpha=1,fade=out:st={max(fin + 0.6, b - 0.6):.2f}:d=0.5:alpha=1[c{k}];"
+               f"[{prev}][c{k}]overlay=0:0:shortest=1[b{k + 1}];")
+        prev = f"b{k + 1}"
+        args += ["-loop", "1", "-t", dur, "-i", c]
+    fc += f"[{prev}]format=yuv420p[v]"
+    ff(*inputs, *args, "-filter_complex", fc, "-map", "[v]", "-t", dur, *ENC, out)
+
+
+def captions_for(text, work: Path, i):
+    """Long two-sentence lines become two subtitles, so the screen never fills with text."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text.strip()) if p.strip()]
+    if len(text) < 90 or len(parts) < 2:
+        parts = [text]
+    elif len(parts) > 2:
+        mid = len(parts) // 2
+        parts = [" ".join(parts[:mid]), " ".join(parts[mid:])]
+    out = []
+    for k, t in enumerate(parts):
+        out.append((caption_png(t, work / f"cap{i}_{k}.png"), len(t)))
+    return out
 
 
 def join(scenes: list[Path], durs: list[float], audio: Path, out: Path):
@@ -541,7 +573,12 @@ def render(order, photos_local: list[Path], work: Path, script_fn, painted_urls_
         k = min(max_animated, n)
         picks = sorted({0, n - 1, *[round(x) for x in np.linspace(0, n - 1, k + 2)[1:-1]]})[:k]
 
+        tz = d.get("teaser") or {}
+
         def animate(i):
+            if i == 0 and tz.get("clip_key") and order.get("preview_key"):
+                # the moving preview already animated the first painted photo: reuse it
+                return i, download(f"{os.environ['SITE_URL'].rstrip('/')}/media/{tz['clip_key']}", work / "clip0.mp4")
             if not painted_url[i]:
                 return i, None
             j = hf_run("kling-video/v3.0/std/image-to-video", {
@@ -596,7 +633,7 @@ def render(order, photos_local: list[Path], work: Path, script_fn, painted_urls_
     still_scene(title_card, TITLE_D, 1, work / "s_title.mp4", None)
     scenes.append(work / "s_title.mp4"); sdurs.append(TITLE_D)
     for i in range(n):
-        cap = caption_png(lines[i], work / f"cap{i}.png")
+        cap = captions_for(lines[i], work, i)
         out = work / f"s{i}.mp4"
         if i in clips:
             try:
