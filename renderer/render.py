@@ -341,6 +341,7 @@ def scene(inputs, vf, dur, out: Path, caption):
 
 def captions_for(text, work: Path, i):
     """Long two-sentence lines become two subtitles, so the screen never fills with text."""
+    text = re.sub(r"\s*\[[^\]]*\]\s*", " ", text).strip()  # voice delivery tags ([softly]) are heard, not shown
     parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", text.strip()) if p.strip()]
     if len(text) >= 90 and len(parts) < 2:
         # one long sentence: break at the comma or dash nearest the middle
@@ -451,13 +452,15 @@ def eleven_story(lines, kind, mood):
         return None
     model = os.environ.get("ELEVEN_STORY_MODEL", "eleven_v3")
     tag = {"memorial": "[gently] ", "warm": "[warmly] "}.get(mood, "") if model == "eleven_v3" else ""
+    if lines[0].startswith("["):
+        tag = ""  # the script already opens with its own delivery tag
     text, spans = tag, []
     for i, t in enumerate(lines):
         if i:
             text += " "
         spans.append((len(text), len(text) + len(t)))
         text += t
-    settings = {"stability": 0.5, "similarity_boost": 0.8} if model == "eleven_v3" else {
+    settings = {"stability": 0.0, "similarity_boost": 0.8} if model == "eleven_v3" else {
         "stability": 0.35, "similarity_boost": 0.8, "style": 0.45, "use_speaker_boost": True, "speed": 0.94}
     for attempt in range(3):
         try:
